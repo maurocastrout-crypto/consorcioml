@@ -8602,6 +8602,15 @@ const PS_SISTEMAS = [
   { k: 'loja',        nome: '🛒 Loja',                    ent: 'Entradas lançadas na aba',          sai: 'Saídas lançadas na aba' },
   { k: 'escolinha',   nome: '🏫 Escolinha',               ent: 'Mensalidades e entradas',           sai: 'Saídas lançadas na aba' }
 ];
+// Grupos (as duas categorias do painel): ML Consórcio e Desp. e Empreendimentos
+const PS_GRUPOS = [
+  { k: 'cons', nome: '🏦 ML Consórcio',              grad: '#1a6bbf,#0d4a8a' },
+  { k: 'desp', nome: '💼 Desp. e Empreendimentos',   grad: '#059669,#065f46' }
+];
+const PS_GRUPO_DE = { emprestimos: 'cons', caixinha: 'cons', consorcio: 'cons', captacao: 'desp', contas: 'desp', despesas: 'desp', lanchonete: 'desp', loja: 'desp', escolinha: 'desp' };
+PS_SISTEMAS.forEach(x => { x.grupo = PS_GRUPO_DE[x.k]; });
+let PS_FILTRO = 'todos';
+let _psCache = null;
 function psSomaMes(arr, ano, mes) {
   let t = 0;
   (arr || []).forEach(i => { const am = extrairAnoMes(i.data || i.dataISO); if (am && am.ano === ano && am.mes === mes) t += (i.valor || 0); });
@@ -8633,54 +8642,82 @@ window.psAbrir = async function () {
 window.psNav = async function (d) { perNav('ps', d); await window.psAtualizar(); };
 window.psModo = async function (m) { perModoSet('ps', m); await window.psAtualizar(); };
 window.psMudouPeriodo = async function () { await window.psAtualizar(); };
+function psPintarFiltro() {
+  ['todos', 'cons', 'desp'].forEach(f => { const b = document.getElementById('ps-f-' + f); if (b) { b.style.background = PS_FILTRO === f ? '#16a34a' : '#fff'; b.style.color = PS_FILTRO === f ? '#fff' : '#16a34a'; } });
+}
+window.psFiltro = async function (f) {
+  PS_FILTRO = f; psPintarFiltro();
+  const { modo, mes, ano } = perLer('ps');
+  if (_psCache && _psCache.modo === modo && _psCache.mes === mes && _psCache.ano === ano) psRender(_psCache); else await window.psAtualizar();
+};
 window.psAtualizar = async function () {
   const corpo = document.getElementById('ps-corpo'); if (!corpo) return;
   if (typeof window.calcularLinhaRelatorio !== 'function' || typeof window.extrairAnoMes !== 'function') {
     corpo.innerHTML = '<div style="padding:16px;color:#b91c1c;font-size:13px;">O sistema ainda está carregando. Aguarde alguns segundos e clique em Atualizar. Se continuar, atualize a página com Ctrl+F5.</div>'; return;
   }
+  psPintarFiltro();
   const { modo, mes, ano } = perLer('ps');
   corpo.innerHTML = '<div style="padding:16px;color:#5a8ab0;font-size:13px;">Calculando...</div>';
   try {
     await psPreparar(); await perTick();
     const meses = modo === 'ano' ? [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] : [mes];
-    const porMes = meses.map(m => ({ m, r: psMes(ano, m) }));
-    const rotulo = modo === 'ano' ? 'de ' + ano : 'de ' + NOMES_MESES[mes - 1].toLowerCase() + ' de ' + ano;
-    let tEnt = 0, tSai = 0;
-    const totais = PS_SISTEMAS.map(s => {
-      const e = porMes.reduce((a, x) => a + x.r[s.k].ent, 0), sa = porMes.reduce((a, x) => a + x.r[s.k].sai, 0);
-      tEnt += e; tSai += sa; return { s, e, sa };
-    });
-    const saldoT = tEnt - tSai;
-    const mini = (t, val, cor) => `<div style="background:#fff;border:1px solid ${cor};border-radius:12px;padding:14px 18px;"><div style="font-size:10px;font-weight:700;color:#5a8ab0;text-transform:uppercase;letter-spacing:1px;">${t}</div><div style="font-family:'Montserrat',sans-serif;font-weight:900;font-size:22px;color:${cor};margin-top:4px;">${fmtAdm(val)}</div></div>`;
-    let html = `<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px;margin-bottom:16px;">
-      ${mini('Total que entrou ' + rotulo, tEnt, '#059669')}${mini('Total que saiu ' + rotulo, tSai, '#b91c1c')}${mini('Saldo ' + rotulo, saldoT, saldoT >= 0 ? '#1a6bbf' : '#b91c1c')}</div>`;
-    // um cartão por sistema, com o total de todos os clientes / lançamentos do período
-    html += totais.map(({ s, e, sa }) => {
-      const saldo = e - sa;
-      const linhas = perLinha('ent', s.ent, e) + perLinha('sai', s.sai, sa);
-      return perCartao(s.nome, (e || sa) ? 'Saldo: ' + fmtAdm(saldo) : 'Sem movimento no período', linhas);
-    }).join('');
-    html += perCartao('🧮 Total geral ' + rotulo, 'Saldo: ' + fmtAdm(saldoT),
-      perLinha('ent', 'Todas as entradas', tEnt) + perLinha('sai', 'Todas as saídas', tSai));
-    if (modo === 'ano') {
-      const lm = porMes.map((x, i) => {
-        const e = PS_SISTEMAS.reduce((a, s) => a + x.r[s.k].ent, 0), sa = PS_SISTEMAS.reduce((a, s) => a + x.r[s.k].sai, 0), sd = e - sa;
-        const v = y => y ? fmtAdm(y) : '-';
-        return `<tr style="background:${i % 2 ? '#f7fcf9' : '#fff'};border-bottom:1px solid #e3eee7;">
-          <td style="padding:10px 18px;font-weight:700;color:#0a3d6b;">${NOMES_MESES[x.m - 1]}</td>
-          <td style="padding:10px 18px;text-align:right;color:#059669;">${v(e)}</td><td style="padding:10px 18px;text-align:right;color:#b91c1c;">${v(sa)}</td>
-          <td style="padding:10px 18px;text-align:right;font-weight:700;color:${sd < 0 ? '#b91c1c' : '#1a6bbf'};">${(e || sa) ? fmtAdm(sd) : '-'}</td></tr>`;
-      }).join('');
-      html += perCartao('📅 Mês a mês — todos os sistemas', 'Ano ' + ano,
-        `<div style="overflow-x:auto;"><table style="width:100%;border-collapse:collapse;font-size:13px;"><thead><tr style="background:#f7fcf9;">${perTh('Mês', 'left')}${perTh('Entrou', 'right')}${perTh('Saiu', 'right')}${perTh('Saldo', 'right')}</tr></thead><tbody>${lm}</tbody></table></div>`);
-    }
-    html += `<div style="font-size:11px;color:#5a8ab0;margin-top:6px;line-height:1.5;">Empréstimos, Caixinha e Consórcio somam todos os clientes; Minhas Contas, Despesas, Lanchonete, Loja e Escolinha vêm do que foi lançado em cada aba; a Captação vem dos lançamentos manuais do Fluxo de caixa. O total geral soma todos os sistemas: um mesmo valor lançado em dois lugares seria contado duas vezes.</div>`;
-    corpo.innerHTML = html;
+    _psCache = { modo, mes, ano, porMes: meses.map(m => ({ m, r: psMes(ano, m) })) };
+    psRender(_psCache);
   } catch (e) {
     console.error('Por sistema:', e);
     corpo.innerHTML = '<div style="padding:16px;color:#b91c1c;font-size:13px;">Não foi possível calcular: ' + fxEsc(e.message || e.code) + '</div>';
   }
 };
+function psRender(c) {
+  const corpo = document.getElementById('ps-corpo'); if (!corpo) return;
+  const { modo, mes, ano, porMes } = c;
+  const rotulo = modo === 'ano' ? 'de ' + ano : 'de ' + NOMES_MESES[mes - 1].toLowerCase() + ' de ' + ano;
+  const totais = PS_SISTEMAS.map(s => ({ s, e: porMes.reduce((a, x) => a + x.r[s.k].ent, 0), sa: porMes.reduce((a, x) => a + x.r[s.k].sai, 0) }));
+  const soma = g => totais.filter(t => !g || t.s.grupo === g).reduce((a, t) => ({ e: a.e + t.e, sa: a.sa + t.sa }), { e: 0, sa: 0 });
+  const grupos = PS_GRUPOS.filter(g => PS_FILTRO === 'todos' || PS_FILTRO === g.k);
+  const mostrado = PS_FILTRO === 'todos' ? soma(null) : soma(PS_FILTRO);
+  const nomeMostrado = PS_FILTRO === 'todos' ? 'Total geral' : PS_GRUPOS.find(g => g.k === PS_FILTRO).nome;
+  const mini = (t, val, cor) => `<div style="background:#fff;border:1px solid ${cor};border-radius:12px;padding:14px 18px;"><div style="font-size:10px;font-weight:700;color:#5a8ab0;text-transform:uppercase;letter-spacing:1px;">${t}</div><div style="font-family:'Montserrat',sans-serif;font-weight:900;font-size:22px;color:${cor};margin-top:4px;">${fmtAdm(val)}</div></div>`;
+  const resumo = (titulo, t, destaque) => `<div style="background:#fff;border:${destaque ? '2px solid #16a34a' : '1px solid #bbf7d0'};border-radius:12px;padding:14px 18px;">
+      <div style="font-family:'Montserrat',sans-serif;font-weight:800;font-size:12px;color:#065f46;text-transform:uppercase;letter-spacing:.5px;margin-bottom:8px;">${titulo}</div>
+      <div style="display:flex;justify-content:space-between;font-size:13px;color:#3d6a4f;"><span>Entrou</span><b style="color:#059669;">${fmtAdm(t.e)}</b></div>
+      <div style="display:flex;justify-content:space-between;font-size:13px;color:#3d6a4f;margin-top:4px;"><span>Saiu</span><b style="color:#b91c1c;">${fmtAdm(t.sa)}</b></div>
+      <div style="display:flex;justify-content:space-between;font-size:14px;margin-top:8px;padding-top:8px;border-top:1px solid #e3eee7;"><span style="font-weight:700;color:#0a3d6b;">Saldo</span><b style="color:${t.e - t.sa < 0 ? '#b91c1c' : '#1a6bbf'};">${fmtAdm(t.e - t.sa)}</b></div></div>`;
+  let html = '';
+  if (PS_FILTRO === 'todos') {
+    html += `<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:12px;margin-bottom:8px;">
+      ${resumo(PS_GRUPOS[0].nome, soma('cons'))}${resumo(PS_GRUPOS[1].nome, soma('desp'))}${resumo('🧮 Total geral', soma(null), true)}</div>`;
+  } else {
+    html += `<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px;margin-bottom:8px;">
+      ${mini('Entrou — ' + nomeMostrado + ' ' + rotulo, mostrado.e, '#059669')}${mini('Saiu — ' + nomeMostrado + ' ' + rotulo, mostrado.sa, '#b91c1c')}${mini('Saldo ' + rotulo, mostrado.e - mostrado.sa, mostrado.e - mostrado.sa >= 0 ? '#1a6bbf' : '#b91c1c')}</div>`;
+  }
+  grupos.forEach(g => {
+    html += `<div style="font-family:'Montserrat',sans-serif;font-weight:900;font-size:13px;letter-spacing:1px;text-transform:uppercase;color:#fff;background:linear-gradient(135deg,${g.grad});border-radius:10px;padding:11px 18px;margin:20px 0 12px;">${g.nome}</div>`;
+    html += totais.filter(t => t.s.grupo === g.k).map(({ s, e, sa }) =>
+      perCartao(s.nome, (e || sa) ? 'Saldo: ' + fmtAdm(e - sa) : 'Sem movimento no período', perLinha('ent', s.ent, e) + perLinha('sai', s.sai, sa))).join('');
+    const t = soma(g.k);
+    html += perCartao('🧮 Total ' + g.nome.replace(/^\S+\s/, '') + ' ' + rotulo, 'Saldo: ' + fmtAdm(t.e - t.sa), perLinha('ent', 'Todas as entradas', t.e) + perLinha('sai', 'Todas as saídas', t.sa));
+  });
+  if (PS_FILTRO === 'todos') {
+    const t = soma(null);
+    html += `<div style="height:6px;"></div>` + perCartao('🧮 Total geral ' + rotulo + ' (ML Consórcio + Desp. e Empreendimentos)', 'Saldo: ' + fmtAdm(t.e - t.sa), perLinha('ent', 'Todas as entradas', t.e) + perLinha('sai', 'Todas as saídas', t.sa));
+  }
+  if (modo === 'ano') {
+    const incl = PS_SISTEMAS.filter(x => PS_FILTRO === 'todos' || x.grupo === PS_FILTRO);
+    const v = y => y ? fmtAdm(y) : '-';
+    const lm = porMes.map((x, i) => {
+      const e = incl.reduce((a, s) => a + x.r[s.k].ent, 0), sa = incl.reduce((a, s) => a + x.r[s.k].sai, 0), sd = e - sa;
+      return `<tr style="background:${i % 2 ? '#f7fcf9' : '#fff'};border-bottom:1px solid #e3eee7;">
+        <td style="padding:10px 18px;font-weight:700;color:#0a3d6b;">${NOMES_MESES[x.m - 1]}</td>
+        <td style="padding:10px 18px;text-align:right;color:#059669;">${v(e)}</td><td style="padding:10px 18px;text-align:right;color:#b91c1c;">${v(sa)}</td>
+        <td style="padding:10px 18px;text-align:right;font-weight:700;color:${sd < 0 ? '#b91c1c' : '#1a6bbf'};">${(e || sa) ? fmtAdm(sd) : '-'}</td></tr>`;
+    }).join('');
+    html += `<div style="height:6px;"></div>` + perCartao('📅 Mês a mês — ' + nomeMostrado.toLowerCase(), 'Ano ' + ano,
+      `<div style="overflow-x:auto;"><table style="width:100%;border-collapse:collapse;font-size:13px;"><thead><tr style="background:#f7fcf9;">${perTh('Mês', 'left')}${perTh('Entrou', 'right')}${perTh('Saiu', 'right')}${perTh('Saldo', 'right')}</tr></thead><tbody>${lm}</tbody></table></div>`);
+  }
+  html += `<div style="font-size:11px;color:#5a8ab0;margin-top:10px;line-height:1.5;">ML Consórcio = Empréstimos, Caixinha e Consórcio (somam todos os clientes). Desp. e Empreendimentos = Captação de empréstimos, Minhas Contas, Despesas Empresariais, Lanchonete, Loja e Escolinha (o que foi lançado em cada aba). A Captação vem dos lançamentos manuais do Fluxo de caixa. Um mesmo valor lançado em dois lugares seria contado duas vezes.</div>`;
+  corpo.innerHTML = html;
+}
 
 window.switchAdmTab = async function(tab) {
   ['clientes','desativados','contas','despesas','inadimplentes','noticias','lanchonete','loja','escolinha','criar-conta','backup','fluxo','porsistema'].forEach(t => {
@@ -10421,7 +10458,7 @@ window.carregarClientesDesativados = async function() {
     <div id="admtab-porsistema" style="display:none;">
       <div style="background:#f0fdf4;border:2px solid #86efac;border-radius:12px;padding:16px 18px;margin-bottom:16px;">
         <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:12px;">
-          <span style="font-family:'Montserrat',sans-serif;font-weight:800;font-size:15px;color:#065f46;">🧩 Entradas e saídas por sistema<span style="font-weight:400;font-size:10px;color:#6b9a82;margin-left:6px;">v4</span></span>
+          <span style="font-family:'Montserrat',sans-serif;font-weight:800;font-size:15px;color:#065f46;">🧩 Entradas e saídas por sistema<span style="font-weight:400;font-size:10px;color:#6b9a82;margin-left:6px;">v6</span></span>
           <div style="display:inline-flex;border:1px solid #16a34a;border-radius:8px;overflow:hidden;">
             <button id="ps-modo-mes" onclick="psModo('mes')" style="padding:8px 14px;border:none;font-weight:700;font-size:12px;cursor:pointer;background:#16a34a;color:#fff;">Mensal</button>
             <button id="ps-modo-ano" onclick="psModo('ano')" style="padding:8px 14px;border:none;font-weight:700;font-size:12px;cursor:pointer;background:#fff;color:#16a34a;">Anual</button>
@@ -10436,6 +10473,12 @@ window.carregarClientesDesativados = async function() {
         </div>
         <div style="font-size:11px;color:#3d6a4f;margin-top:10px;line-height:1.5;">Total de <b>todos os clientes</b> e de todas as abas no mês escolhido (ou no ano, na visão anual).</div>
       </div>
+      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:16px;">
+        <span style="font-size:12px;font-weight:700;color:#065f46;">Mostrar:</span>
+        <button id="ps-f-todos" onclick="psFiltro('todos')" style="border:1px solid #16a34a;border-radius:999px;padding:8px 16px;font-weight:800;font-size:12px;cursor:pointer;">Tudo</button>
+        <button id="ps-f-cons" onclick="psFiltro('cons')" style="border:1px solid #16a34a;border-radius:999px;padding:8px 16px;font-weight:800;font-size:12px;cursor:pointer;">🏦 Só ML Consórcio</button>
+        <button id="ps-f-desp" onclick="psFiltro('desp')" style="border:1px solid #16a34a;border-radius:999px;padding:8px 16px;font-weight:800;font-size:12px;cursor:pointer;">💼 Só Desp. e Empreendimentos</button>
+      </div>
       <div id="ps-corpo"></div>
     </div>
 
@@ -10443,7 +10486,7 @@ window.carregarClientesDesativados = async function() {
     <div id="admtab-fluxo" style="display:none;">
       <div style="background:#f0fdf4;border:2px solid #86efac;border-radius:12px;padding:16px 18px;margin-bottom:16px;">
         <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:12px;">
-          <span style="font-family:'Montserrat',sans-serif;font-weight:800;font-size:15px;color:#065f46;">📊 Fluxo de caixa<span style="font-weight:400;font-size:10px;color:#6b9a82;margin-left:6px;">v4</span></span>
+          <span style="font-family:'Montserrat',sans-serif;font-weight:800;font-size:15px;color:#065f46;">📊 Fluxo de caixa<span style="font-weight:400;font-size:10px;color:#6b9a82;margin-left:6px;">v6</span></span>
           <div style="display:inline-flex;border:1px solid #16a34a;border-radius:8px;overflow:hidden;">
             <button id="fx-modo-mes" onclick="fxModo('mes')" style="padding:8px 14px;border:none;font-weight:700;font-size:12px;cursor:pointer;background:#16a34a;color:#fff;">Mensal</button>
             <button id="fx-modo-ano" onclick="fxModo('ano')" style="padding:8px 14px;border:none;font-weight:700;font-size:12px;cursor:pointer;background:#fff;color:#16a34a;">Anual</button>
